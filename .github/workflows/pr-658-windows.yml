@@ -1,0 +1,46 @@
+name: PR 658 Windows cross-volume verification
+on:
+  push:
+    branches: [verify/pr-658-win-symlinks]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.0
+          cache: npm
+      - name: Install locked dependencies and preserve the independent probe
+        shell: pwsh
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: |
+          Copy-Item -LiteralPath .github/pr-658-windows-probe.mjs -Destination "$env:RUNNER_TEMP/pr-658-windows-probe.mjs"
+          npm ci --no-audit --no-fund
+      - name: Reproduce loss of directory attribute on reviewed commit
+        shell: pwsh
+        run: |
+          git switch --detach c4398f24b789f2a85936a901b38b994f764a2196
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node "$env:RUNNER_TEMP/pr-658-windows-probe.mjs" reviewed
+      - name: Verify fixed commit on two real volumes including a copy failure
+        shell: pwsh
+        run: |
+          git switch --detach 8a23de14946914fc56234f6b491f1bf0762f0cf0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node "$env:RUNNER_TEMP/pr-658-windows-probe.mjs" fixed
+      - name: Run move and conflict regressions with symlink privileges
+        shell: pwsh
+        run: |
+          node --test --test-reporter=tap tests/moveLocalEntries.test.mjs > "$env:RUNNER_TEMP/pr-658.tap"
+          $rc = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP/pr-658.tap"
+          if ($rc -ne 0) { exit $rc }
+          if (!(Select-String -Quiet -Path "$env:RUNNER_TEMP/pr-658.tap" -Pattern '^# skipped 0$')) { throw "A regression was skipped" }
